@@ -175,10 +175,70 @@ func (sm *SysMenuController) GetRouters(c *gin.Context) {
 	}
 
 	if !menuList.IsEmpty() {
+		// 角色授权时若只勾选了子菜单而未勾选其父级目录，下发数据会缺失父节点，
+		// BuildTree 会把这类节点当作"独立节点"丢弃，导致导航不显示已授权的菜单。
+		// 此处逐级补齐祖先节点（仅目录/菜单，不补按钮），只补结构容器，不扩大接口权限。
+		if menuList, err = fillAncestorMenus(c, menuList); err != nil {
+			sm.FailAndAbort(c, "获取父级菜单失败", err)
+			return
+		}
+	}
+
+	if !menuList.IsEmpty() {
 		menuList = menuList.BuildTree().TreeSort()
 	}
 
 	sm.Success(c, menuList)
+}
+
+// fillAncestorMenus 补全菜单集合中缺失的祖先节点。
+// 返回的列表可能包含原列表中没有的目录节点，用于保证 BuildTree 能完整挂载子树。
+func fillAncestorMenus(c *gin.Context, list models.SysMenuList) (models.SysMenuList, error) {
+	if list.IsEmpty() {
+		return list, nil
+	}
+
+	exists := make(map[uint]struct{}, len(list))
+	walking := make(map[uint]struct{})
+	for _, menu := range list {
+		exists[menu.ID] = struct{}{}
+		if menu.ParentID != 0 {
+			walking[menu.ParentID] = struct{}{}
+		}
+	}
+
+	for len(walking) > 0 {
+		missing := make([]uint, 0, len(walking))
+		for parentID := range walking {
+			if _, ok := exists[parentID]; !ok {
+				missing = append(missing, parentID)
+			}
+		}
+		// 所有父节点都已在列表中，补全完成
+		if len(missing) == 0 {
+			return list, nil
+		}
+
+		var parents models.SysMenuList
+		if err := parents.Find(c, func(db *gorm.DB) *gorm.DB {
+			return db.Where("disable = ?", 0).
+				Where("type = 1 or type = 2").
+				Where("id in ?", missing)
+		}); err != nil {
+			return list, err
+		}
+
+		walking = make(map[uint]struct{})
+		for _, parent := range parents {
+			exists[parent.ID] = struct{}{}
+			list = append(list, parent)
+			if parent.ParentID != 0 {
+				walking[parent.ParentID] = struct{}{}
+			}
+		}
+	}
+
+	return list, nil
 }
 
 // GetMenuList 获取完整的菜单列表

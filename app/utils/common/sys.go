@@ -37,11 +37,20 @@ func IsSkipAuthUser(userID uint) bool {
 // （如个人中心的查看/修改个人信息、改密码、传头像，不接受外部用户ID参数），无越权面。
 // 个人中心属于全员基础功能，任何已登录用户都应可用，不依赖角色菜单授权（前端右上角入口为硬编码跳转，
 // 若按角色挂菜单鉴权，角色漏配隐藏菜单时页面即不可用）。
+//
+// getRouters：按当前登录用户的角色返回其有权访问的菜单，本身不会泄露他人数据；
+// 若按角色菜单授权，角色未勾选顶级「系统管理」菜单时该策略不会生成，
+// 用户即便已分配到具体业务菜单，登录后拉取路由也会被 403 拦截，等同无法使用系统。
+// getAllDicts：全局字典数据，前端登录后固定调用以初始化下拉选项，不含用户数据。
+// logout：只撤销当前登录用户自己的 token，登录即可用。
 var selfServiceAPIs = map[string]string{
 	"/api/users/profile":         http.MethodGet,
 	"/api/users/updateAccount":   http.MethodPut,
 	"/api/users/updateBasicInfo": http.MethodPut,
 	"/api/users/uploadAvatar":    http.MethodPost,
+	"/api/users/logout":          http.MethodPost,
+	"/api/sysMenu/getRouters":    http.MethodGet,
+	"/api/sysDict/getAllDicts":   http.MethodGet,
 }
 
 // IsSelfServiceAPI 判断请求是否为自服务接口（路径与方法均精确匹配才算命中）

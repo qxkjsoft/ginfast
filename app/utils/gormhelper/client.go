@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"gin-fast/app/global/app"
 	"gin-fast/app/global/myerrors"
+	"net/url"
 	"strings"
 	"time"
 
@@ -180,7 +181,10 @@ func getDsn(sqlType, readWrite string, dbConf ...ConfigParams) string {
 		if TimeZone == "" {
 			TimeZone = "Local"
 		}
-		return fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=%s&parseTime=true&loc=%s", User, Pass, Host, Port, DataBase, Charset, TimeZone)
+		// loc 参数必须做 URL 转义：驱动从右往左查找最后一个 '/' 作为库名分界符，
+		// 时区值里的 '/'（如 Asia/Shanghai）若不转义会被误认为分隔符，报
+		// "invalid DSN: did you forget to escape a param value?"
+		return fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=%s&parseTime=true&loc=%s", User, Pass, Host, Port, DataBase, Charset, url.QueryEscape(TimeZone))
 	case "sqlserver", "mssql":
 		// UseRowNumberForPaging=true 这个参数会告诉GORM的驱动，在为分页生成SQL时，使用兼容旧版本（SQL Server 2008）的ROW_NUMBER()语法，而不是OFFSET...FETCH
 		return fmt.Sprintf("server=%s;port=%d;database=%s;user id=%s;password=%s;encrypt=disable;UseRowNumberForPaging=true", Host, Port, DataBase, User, Pass)

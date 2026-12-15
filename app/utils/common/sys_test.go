@@ -31,3 +31,18 @@ func TestKeepLettersPathAndUnderscoreLower(t *testing.T) {
 		})
 	}
 }
+
+// TestIsSelfServiceAPI 验证登录后必调的接口无需角色菜单授权即可访问，
+// 且白名单按路径+方法精确匹配，避免同路径其他方法被误放行
+func TestIsSelfServiceAPI(t *testing.T) {
+	assert.True(t, IsSelfServiceAPI("/api/users/profile", "GET"))
+	assert.True(t, IsSelfServiceAPI("/api/users/logout", "POST"))
+	assert.True(t, IsSelfServiceAPI("/api/sysMenu/getRouters", "GET"), "登录后拉取路由不应依赖角色菜单授权")
+	assert.True(t, IsSelfServiceAPI("/api/sysDict/getAllDicts", "GET"), "登录后初始化字典不应依赖角色菜单授权")
+
+	// 方法不匹配时不放行
+	assert.False(t, IsSelfServiceAPI("/api/sysMenu/getRouters", "POST"))
+	assert.False(t, IsSelfServiceAPI("/api/sysDict/getAllDicts", "POST"))
+	// 未列入白名单的接口仍需鉴权
+	assert.False(t, IsSelfServiceAPI("/api/users/list", "GET"))
+}
