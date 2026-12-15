@@ -48,6 +48,7 @@ type Job struct {
 	RetryInterval   time.Duration          `json:"retryInterval"`   // 重试间隔
 	ParallelNum     int                    `json:"parallelNum"`     // 并行数
 	RunningCount    int                    `json:"runningCount"`    // 当前运行中的任务数
+	RunDetail       string                 `json:"runDetail"`       // 本轮执行统计摘要(执行器回写,框架组装进 sys_job_results.detail)
 	CreatedAt       time.Time              `json:"createdAt"`       // 创建时间
 	UpdatedAt       time.Time              `json:"updatedAt"`       // 更新时间
 	cronEntryID     cron.EntryID           // cron调度器中的条目ID
@@ -62,6 +63,7 @@ type JobResult struct {
 	EndTime         time.Time       `json:"endTime"`         // 结束时间
 	Duration        time.Duration   `json:"duration"`        // 执行时长
 	RetryCount      int             `json:"retryCount"`      // 重试次数
+	Detail          string          `json:"detail"`          // 完成情况详情(定时任务标识+计数摘要,落 sys_job_results.detail)
 	ExecutionPolicy ExecutionPolicy `json:"executionPolicy"` // 执行策略
 }
 

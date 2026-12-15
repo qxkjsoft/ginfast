@@ -10,6 +10,7 @@ type SysJobResultsListRequest struct {
 	BasePaging
 	Validator
 	JobId          *string `form:"jobId"`          // 任务ID
+	JobIds         []string `form:"jobIds"`        // 任务ID多选(IN查询,任务ID为字符串)
 	Status         *string `form:"status"`         // 执行状态
 	StartTimeStart *string `form:"startTimeStart"` // 开始时间-起始
 	StartTimeEnd   *string `form:"startTimeEnd"`   // 开始时间-结束
@@ -26,6 +27,10 @@ func (r *SysJobResultsListRequest) Handle() func(db *gorm.DB) *gorm.DB {
 		if r.JobId != nil {
 			// 默认等于查询
 			db = db.Where("job_id = ?", *r.JobId)
+		}
+		if len(r.JobIds) > 0 {
+			// 多任务ID IN 查询
+			db = db.Where("job_id IN ?", r.JobIds)
 		}
 		if r.Status != nil {
 			// 默认等于查询

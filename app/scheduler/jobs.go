@@ -3,7 +3,9 @@
 // 承载两项职责：
 //   - LoadJobsFromDB：启动时从 sys_jobs 加载启用的任务并注册到内存调度器，
 //     随后启动结果处理器（将执行结果持久化到 sys_job_results）
-//   - PersistJobToDB：供插件将自定义任务持久化到 sys_jobs（满足 sys_job_results 外键约束）
+//   - PersistJobToDB：供插件将自定义任务持久化到 sys_jobs（满足 sys_job_results 外键约束）；
+//     RegisterAndPersistJob 在重复注册时以库中已有记录的状态为准，
+//     保证预置任务在后台的停用/启用重启后仍然生效
 //
 // 执行器的注册见 register.go（RegisterExecutors），本文件不负责执行器注册。
 package scheduler
@@ -89,14 +91,41 @@ func LoadJobsFromDB() {
 
 // RegisterAndPersistJob 注册任务到内存调度器并持久化到 sys_jobs（两步合并的便捷方法）。
 //
-// 内部依次执行：
-//  1. AddOrUpdateJob：任务按 CRON 立即开始调度（进程重启后随 LoadJobsFromDB 自动恢复）；
-//  2. PersistJobToDB：写入 sys_jobs 镜像记录（OnConflict DoNothing 仅首次启动插入，
-//     不覆盖用户在后台对任务的修改）。
+// 预置任务注册语义（代码里的 Status 仅作首次注册默认值）：
+//   - sys_jobs 无该 ID 记录（首次注册）：按传入定义调度，并插入 sys_jobs 镜像记录；
+//   - sys_jobs 已有该 ID 记录（重启重复注册）：状态以数据库为准后再调度
+//     （后台"停用"重启后保持停用、"启用"重启后保持启用），并跳过持久化
+//     （记录已存在，PersistJobToDB 的 OnConflict DoNothing 本就 no-op）。
+//     否则硬编码状态会在每次重启时无视用户在后台的停用/启用，造成内存与库的状态漂移
+//     （页面显示停用、任务实际仍在执行）。
 //
 // 任一步骤失败仅记录日志并返回错误，不 panic：任务调度不依赖 sys_jobs 记录，
 // 持久化失败仅影响 sys_job_results 历史落库；调用方可按需忽略返回值。
 func RegisterAndPersistJob(job *schedulerhelper.Job) error {
+	// 查询已有记录以采纳其状态（gorm 全局屏蔽 ErrRecordNotFound：
+	// 无记录时 First 返回零值模型 + nil err，一律 IsEmpty() 判空）
+	var existing models.SysJobs
+	err := app.DB().WithContext(context.Background()).Where("id = ?", job.ID).First(&existing).Error
+	if err != nil {
+		// 查询异常按首次注册处理，不阻断启动
+		app.ZapLog.Warn("查询 sys_jobs 已有任务记录失败，按首次注册处理",
+			zap.String("jobID", job.ID),
+			zap.Error(err))
+	}
+	// 库中已有该 ID 记录：状态以库为准（后台"停用"重启后保持停用、"启用"保持启用），
+	// 调度后跳过持久化（记录已存在，PersistJobToDB 的 OnConflict DoNothing 本就 no-op）
+	if err == nil && !existing.IsEmpty() {
+		job.Status = schedulerhelper.JobStatus(existing.Status)
+		if _, err := app.JobScheduler.AddOrUpdateJob(job); err != nil {
+			app.ZapLog.Error("注册任务到调度器失败",
+				zap.String("jobID", job.ID),
+				zap.String("name", job.Name),
+				zap.Error(err))
+			return err
+		}
+		return nil
+	}
+
 	if _, err := app.JobScheduler.AddOrUpdateJob(job); err != nil {
 		app.ZapLog.Error("注册任务到调度器失败",
 			zap.String("jobID", job.ID),

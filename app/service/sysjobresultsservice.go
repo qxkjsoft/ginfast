@@ -51,11 +51,43 @@ func (s *SysJobResultsService) List(c *gin.Context, req models.SysJobResultsList
 	if err != nil {
 		return nil, 0, err
 	}
+	// 默认按执行时间倒序,最新结果在前
+	scopes = append(scopes, func(d *gorm.DB) *gorm.DB { return d.Order("id DESC") })
 	scopes = append(scopes, req.Paginate())
 	// 获取分页数据
 	err = sysJobResultsList.Find(c, scopes...)
 	if err != nil {
 		return nil, 0, err
+	}
+
+	// 批量回填任务名称(仅内存组装,不落库):按本页结果收集 distinct job_id,
+	// 一次 IN 查询 sys_jobs 取 name;任务已被软删的记录 JobName 留空
+	jobIds := make([]string, 0, len(*sysJobResultsList))
+	idSet := make(map[string]struct{}, len(*sysJobResultsList))
+	for _, r := range *sysJobResultsList {
+		if r.JobId == "" {
+			continue
+		}
+		if _, ok := idSet[r.JobId]; ok {
+			continue
+		}
+		idSet[r.JobId] = struct{}{}
+		jobIds = append(jobIds, r.JobId)
+	}
+	if len(jobIds) > 0 {
+		jobs := models.NewSysJobsList()
+		if err := jobs.Find(c, func(d *gorm.DB) *gorm.DB { return d.Where("id IN ?", jobIds) }); err != nil {
+			return nil, 0, err
+		}
+		nameMap := make(map[string]string, len(jobIds))
+		for _, j := range *jobs {
+			nameMap[j.Id] = j.Name
+		}
+		for i := range *sysJobResultsList {
+			if name, ok := nameMap[(*sysJobResultsList)[i].JobId]; ok {
+				(*sysJobResultsList)[i].JobName = name
+			}
+		}
 	}
 
 	return sysJobResultsList, total, nil

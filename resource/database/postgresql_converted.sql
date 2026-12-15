@@ -401,6 +401,7 @@ CREATE TABLE sys_job_results (
     job_id VARCHAR(255) NOT NULL,
     status VARCHAR(20) NOT NULL,
     error TEXT,
+    detail VARCHAR(1000) NOT NULL DEFAULT '',
     start_time TIMESTAMP NOT NULL,
     end_time TIMESTAMP NOT NULL,
     duration BIGINT NOT NULL,
@@ -412,6 +413,7 @@ CREATE TABLE sys_job_results (
 
 COMMENT ON COLUMN sys_job_results.id IS '自增主键';
 COMMENT ON COLUMN sys_job_results.error IS '错误信息';
+COMMENT ON COLUMN sys_job_results.detail IS '完成情况详情:定时任务标识+本轮成功/跳过/失败计数摘要(执行器写入)';
 COMMENT ON COLUMN sys_job_results.duration IS '执行时长(纳秒)';
 COMMENT ON COLUMN sys_job_results.retry_count IS '重试次数';
 COMMENT ON COLUMN sys_job_results.created_at IS '记录创建时间';

@@ -30,12 +30,15 @@ func GetEngine() *gin.Engine {
 		// 生产环境下，关闭gin框架默认的日志输出，避免日志重复输出
 		gin.DefaultWriter = io.Discard
 		engine = gin.New()
-		engine.Use(gin.Logger(), CustomRecovery())
+		// 请求标识中间件须先于 Recovery 注册（panic 日志要读 request_id）；
+		// gin.Logger() 输出被上方 io.Discard 丢弃，不再注册，访问日志由 RequestIDMiddleware 落 zap 文件
+		engine.Use(middleware.RequestIDMiddleware(), CustomRecovery())
 	} else {
 		// 开发环境下，开启调试模式，方便开发调试
 		gin.SetMode(gin.DebugMode)
 		engine = gin.New()
-		engine.Use(gin.Logger(), CustomRecovery())
+		// 调试分支保留 gin.Logger()（控制台可见）；请求标识中间件同样先于 Recovery 注册
+		engine.Use(middleware.RequestIDMiddleware(), gin.Logger(), CustomRecovery())
 
 		/**
 		注册pprof后，可以通过以下HTTP端点访问性能数据：
@@ -66,6 +69,7 @@ func CustomRecovery() gin.HandlerFunc {
 		// 其他类型的 panic 使用默认处理
 		app.ZapLog.Error("服务器内部错误",
 			zap.Any("panic", err),
+			zap.String("request_id", middleware.GetRequestID(c)),
 			zap.String("path", c.Request.URL.Path),
 			zap.String("method", c.Request.Method),
 		)

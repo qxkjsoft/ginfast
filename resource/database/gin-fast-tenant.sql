@@ -323,6 +323,7 @@ CREATE TABLE `sys_job_results` (
   `job_id` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '任务ID',
   `status` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '执行状态: SUCCESS, FAILED, PANIC',
   `error` text COLLATE utf8mb4_unicode_ci COMMENT '错误信息',
+  `detail` varchar(1000) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '完成情况详情:定时任务标识+本轮成功/跳过/失败计数摘要(执行器写入)',
   `start_time` datetime NOT NULL COMMENT '开始时间',
   `end_time` datetime NOT NULL COMMENT '结束时间',
   `duration` bigint(20) NOT NULL COMMENT '执行时长(纳秒)',

@@ -14,11 +14,13 @@ type SysJobResults struct {
 	JobId      string     `gorm:"column:job_id;not null;index" json:"jobId"`               // 任务ID
 	Status     string     `gorm:"column:status;not null;index" json:"status"`              // 执行状态
 	Error      string     `gorm:"column:error" json:"error"`                               // 错误信息
+	Detail     string     `gorm:"column:detail" json:"detail"`                             // 完成情况详情(定时任务标识+计数摘要)
 	StartTime  *time.Time `gorm:"column:start_time;not null;index" json:"startTime"`       // 开始时间
 	EndTime    *time.Time `gorm:"column:end_time;not null" json:"endTime"`                 // 结束时间
 	Duration   int64      `gorm:"column:duration;not null" json:"duration"`                // 执行时长(纳秒)
 	RetryCount int        `gorm:"column:retry_count;not null;default:0" json:"retryCount"` // 重试次数
 	CreatedAt  *time.Time `gorm:"column:created_at;not null;index" json:"createdAt"`       // 记录创建时间
+	JobName    string     `gorm:"-" json:"jobName"`                                        // 任务名称(仅列表查询内存组装,关联 sys_jobs.name,不落库)
 }
 
 // SysJobResultsList sys_job_results 列表

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"gin-fast/app/global/app"
 	"gin-fast/app/global/consts"
+	"gin-fast/app/middleware"
 	"gin-fast/app/utils/common"
 
 	"github.com/gin-gonic/gin"
@@ -16,7 +17,7 @@ type Common struct {
 
 // Fail 返回失败响应，支持可变参数：第一个参数为HTTP状态码（默认400）, 第二个参数为业务状态码, 第三个参数为响应数据
 func (c Common) Fail(ctx *gin.Context, msg string, err error, data ...interface{}) {
-	app.ZapLog.Error("请求失败", zap.Error(err))
+	middleware.GetRequestLogger(ctx).Error("请求失败", zap.Error(err))
 	app.Response.Fail(ctx, msg, data...)
 }
 
@@ -24,9 +25,9 @@ func (c Common) Fail(ctx *gin.Context, msg string, err error, data ...interface{
 func (c Common) FailAndAbort(ctx *gin.Context, msg string, err error, data ...interface{}) {
 	if err != nil {
 		// 使用 %+v 格式化输出 pkg/errors 捕获的完整调用栈
-		app.ZapLog.Error(msg, zap.String("error", fmt.Sprintf("%+v", err)))
+		middleware.GetRequestLogger(ctx).Error(msg, zap.String("error", fmt.Sprintf("%+v", err)))
 	} else {
-		app.ZapLog.Error(msg, zap.Error(errors.New(msg)))
+		middleware.GetRequestLogger(ctx).Error(msg, zap.Error(errors.New(msg)))
 	}
 	app.Response.Fail(ctx, msg, data...)
 	if err != nil {

@@ -65,6 +65,7 @@ func saveJobResult(result *schedulerhelper.JobResult) error {
 		EndTime:    &result.EndTime,
 		Duration:   result.Duration.Nanoseconds(), // 转换为纳秒
 		RetryCount: result.RetryCount,
+		Detail:     result.Detail, // 完成情况详情(定时任务标识+计数摘要)
 	}
 
 	// 处理错误信息

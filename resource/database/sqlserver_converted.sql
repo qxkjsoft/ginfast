@@ -273,6 +273,7 @@ CREATE TABLE [sys_job_results] (
     [job_id] NVARCHAR(255) NOT NULL,
     [status] NVARCHAR(20) NOT NULL,
     [error] NVARCHAR(MAX),
+    [detail] NVARCHAR(1000) NOT NULL DEFAULT '',
     [start_time] DATETIME NOT NULL,
     [end_time] DATETIME NOT NULL,
     [duration] BIGINT NOT NULL,

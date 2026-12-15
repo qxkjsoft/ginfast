@@ -267,13 +267,21 @@ func (s *JobScheduler) runJob(job *Job) {
 			return
 		}
 
-		// 创建带超时的上下文
-		ctx, cancel := context.WithTimeout(context.Background(), job.Timeout)
+		// 创建带超时的上下文,并注入本轮执行标识(业务层经 RunIDFromCtx 取出拼明细日志,
+		// sys_job_results.detail 与日志文件按同一标识关联单轮全部明细)
+		ctx, cancel := context.WithTimeout(WithRunID(context.Background(), jobExecutionID), job.Timeout)
 
 		// 执行任务（传递 job 的深拷贝，避免并发修改）
 		jobCopy := job.Clone()
 		err = executor.Execute(ctx, jobCopy)
 		cancel()
+
+		// 完成情况详情:框架统一加定时任务标识前缀+执行器经 job.RunDetail 回写的计数摘要
+		// (重试每轮新 Clone 副本,各尝试的摘要互不串扰;经 result_handler 落 sys_job_results.detail 列)
+		result.Detail = "定时任务标识:" + jobExecutionID
+		if jobCopy.RunDetail != "" {
+			result.Detail += " | " + jobCopy.RunDetail
+		}
 
 		result.EndTime = time.Now()
 		result.Duration = result.EndTime.Sub(result.StartTime)

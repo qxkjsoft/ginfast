@@ -208,6 +208,7 @@ func createZapFactory(entry func(zapcore.Entry) error) *zap.Logger {
 		MaxBackups: app.ConfigYml.GetInt("logs.maxbackups"), //保留旧文件的最大个数
 		MaxAge:     app.ConfigYml.GetInt("logs.maxage"),     //保留旧文件的最大天数
 		Compress:   app.ConfigYml.GetBool("logs.compress"),  //是否压缩/归档旧文件
+		LocalTime:  true,                                    //切割备份文件名的时间戳用本地时间（默认UTC，东八区差8小时）
 	}
 	writer := zapcore.AddSync(lumberJackLogger)
 	// 开始初始化zap日志核心参数，
