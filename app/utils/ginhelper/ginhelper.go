@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -184,18 +185,20 @@ func PrintStartupBanner() {
 	}
 
 	// 打印启动信息（简洁纯文本格式）
-	fmt.Println()
-	fmt.Println("===========================================")
-	fmt.Println("  GinFast Framework")
-	fmt.Println("===========================================")
-	fmt.Printf("  Version    : %s\n", version)
-	fmt.Printf("  Port       : %s\n", port)
-	fmt.Printf("  RootDir    : %s\n", basePath)
-	fmt.Printf("  ServerRoot : %s\n", serverRoot)
-	fmt.Printf("  DbType     : %s\n", dbType)
-	fmt.Printf("  Database   : %s\n", dbName)
-	fmt.Println("===========================================")
-	fmt.Println()
+	// 组装为完整字符串后一次性输出：单次写入不会被打散，
+	// 避免并发日志（定时任务 log.Printf、配置热重载等）插入横幅中间
+	var sb strings.Builder
+	sb.WriteString("\n===========================================\n")
+	sb.WriteString("  GinFast Framework\n")
+	sb.WriteString("===========================================\n")
+	fmt.Fprintf(&sb, "  Version    : %s\n", version)
+	fmt.Fprintf(&sb, "  Port       : %s\n", port)
+	fmt.Fprintf(&sb, "  RootDir    : %s\n", basePath)
+	fmt.Fprintf(&sb, "  ServerRoot : %s\n", serverRoot)
+	fmt.Fprintf(&sb, "  DbType     : %s\n", dbType)
+	fmt.Fprintf(&sb, "  Database   : %s\n", dbName)
+	sb.WriteString("===========================================\n\n")
+	fmt.Print(sb.String())
 }
 
 // StartServer 配置并启动HTTP服务器，支持优雅关闭
