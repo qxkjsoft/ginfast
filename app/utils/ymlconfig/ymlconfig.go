@@ -6,7 +6,10 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/viper"
 
+	"errors"
 	"log"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -23,17 +26,28 @@ func CreateYamlFactory(path string, fileName ...string) app.YmlConfigInterf {
 	// 配置文件所在目录
 	yamlConfig.AddConfigPath(path)
 	// 需要读取的文件名,默认为：config
-	if len(fileName) == 0 {
-		yamlConfig.SetConfigName("config")
-	} else {
-		yamlConfig.SetConfigName(fileName[0])
+	configName := "config"
+	if len(fileName) > 0 {
+		configName = fileName[0]
 	}
+	yamlConfig.SetConfigName(configName)
 	//设置配置文件类型(后缀)为 yml
 	yamlConfig.SetConfigType("yml")
 
 	// 读取配置文件
 	if err := yamlConfig.ReadInConfig(); err != nil {
-		log.Fatal("ReadInConfig err: " + err.Error())
+		// 区分"文件不存在"与"内容解析失败"，给出带绝对路径的可操作补救提示
+		absPath, _ := filepath.Abs(path)
+		configFile := filepath.Join(absPath, configName+".yml")
+		var notFound viper.ConfigFileNotFoundError
+		if errors.As(err, &notFound) {
+			exampleFile := filepath.Join(absPath, configName+".example.yml")
+			if _, statErr := os.Stat(exampleFile); statErr == nil {
+				log.Fatalf("配置文件不存在: %s，请复制 %s 为 %s 并填写后重启", configFile, exampleFile, configFile)
+			}
+			log.Fatalf("配置文件不存在: %s，请创建该文件后重启", configFile)
+		}
+		log.Fatalf("配置文件解析失败: %s，请检查 YAML 格式是否正确，错误: %v", configFile, err)
 	}
 
 	return &ymlConfig{

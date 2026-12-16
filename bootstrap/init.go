@@ -153,7 +153,7 @@ func checkRequiredFolders() {
 	}
 	//检查配置文件是否存在
 	if _, err := os.Stat(app.BasePath + consts.ConfigFilePath); err != nil {
-		log.Fatal(consts.ConfigFilePath + " not exists: " + err.Error())
+		log.Fatal("配置文件不存在: " + app.BasePath + consts.ConfigFilePath + "，请复制 config/config.example.yml 为 config/config.yml 并填写后重启")
 	}
 }
 

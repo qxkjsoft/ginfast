@@ -259,13 +259,13 @@ func TestResolveDeleteTargets(t *testing.T) {
 		targets, err := resolveDeleteTargets(root, []string{
 			"plugins/simplemall/",
 			"plugins/exampleinit.go",
-			"config/wxconfig/wxconfig.example.yml",
+			"config/simplemall/wxconfig.example.yml",
 		})
 		assert.NoError(t, err)
 		assert.Len(t, targets, 3)
 		assert.Equal(t, filepath.Join(root, "plugins", "simplemall"), targets[0])
 		assert.Equal(t, filepath.Join(root, "plugins", "exampleinit.go"), targets[1])
-		assert.Equal(t, filepath.Join(root, "config", "wxconfig", "wxconfig.example.yml"), targets[2])
+		assert.Equal(t, filepath.Join(root, "config", "simplemall", "wxconfig.example.yml"), targets[2])
 	})
 
 	t.Run("前导斜杠按既有清单写法归一化", func(t *testing.T) {
