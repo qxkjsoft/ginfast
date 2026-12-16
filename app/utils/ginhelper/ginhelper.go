@@ -177,6 +177,12 @@ func PrintStartupBanner() {
 		version = "unknown"
 	}
 
+	// 项目根目录（bootstrap 阶段由 os.Getwd() 写入 app.BasePath）
+	basePath := app.BasePath
+	if basePath == "" {
+		basePath = "unknown"
+	}
+
 	// 打印启动信息（简洁纯文本格式）
 	fmt.Println()
 	fmt.Println("===========================================")
@@ -184,6 +190,7 @@ func PrintStartupBanner() {
 	fmt.Println("===========================================")
 	fmt.Printf("  Version    : %s\n", version)
 	fmt.Printf("  Port       : %s\n", port)
+	fmt.Printf("  RootDir    : %s\n", basePath)
 	fmt.Printf("  ServerRoot : %s\n", serverRoot)
 	fmt.Printf("  DbType     : %s\n", dbType)
 	fmt.Printf("  Database   : %s\n", dbName)
