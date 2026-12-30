@@ -534,8 +534,26 @@ func (sm *SysMenuController) Delete(c *gin.Context) {
 		sm.FailAndAbort(c, "存在角色关联此菜单，无法删除", nil)
 	}
 
-	// 使用事务删除菜单和相关数据
-	err = app.DB().WithContext(c).Transaction(func(tx *gorm.DB) error {
+	// 收集与该菜单关联的角色ID（正常路径上方已拒绝有角色关联的删除，此处为脏数据兜底：
+	// 删除后重算这些角色的 casbin 权限，回收指向已删菜单接口的策略）
+	var roleMenus models.SysRoleMenuList
+	if err := roleMenus.Find(c, func(d *gorm.DB) *gorm.DB {
+		return d.Where("menu_id = ?", req.ID)
+	}); err != nil {
+		sm.FailAndAbort(c, "查询菜单角色关联失败", err)
+	}
+	affectedRoleIDs := make([]uint, 0, len(roleMenus))
+	seen := make(map[uint]bool, len(roleMenus))
+	for _, rm := range roleMenus {
+		if !seen[rm.RoleID] {
+			seen[rm.RoleID] = true
+			affectedRoleIDs = append(affectedRoleIDs, rm.RoleID)
+		}
+	}
+
+	// 删除菜单和相关数据，与 casbin 策略重算同事务（任一步失败整体回滚；
+	// 角色权限重算读取的是本事务删除后的关联状态，已删菜单的接口自然从期望集剔除）
+	err = sm.CasbinService.RunWithCasbin(c, func(tx *gorm.DB, ops app.CasbinInterf) error {
 		// 删除菜单角色关联（保险起见，虽然上面已经检查过）
 		if err := tx.Where("menu_id = ?", req.ID).Delete(&models.SysRoleMenu{}).Error; err != nil {
 			return err
@@ -548,6 +566,13 @@ func (sm *SysMenuController) Delete(c *gin.Context) {
 		// 删除菜单与API的关联
 		if err := tx.Where("menu_id = ?", req.ID).Delete(&models.SysMenuApi{}).Error; err != nil {
 			return err
+		}
+		// 逐角色重建 casbin 策略（受影响角色为空时无额外动作，行为与原先一致）
+		scoped := sm.CasbinService.Use(ops)
+		for _, roleID := range affectedRoleIDs {
+			if _, err := scoped.RebuildRolePoliciesInTx(tx, c, roleID); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -752,6 +777,28 @@ func (sm *SysMenuController) SetMenuApis(c *gin.Context) {
 		successMsg = "设置菜单API关联成功"
 	}
 	sm.SuccessWithMessage(c, successMsg, nil)
+}
+
+// RefreshPermissions 刷新用户权限（菜单管理页「刷新用户权限」按钮）
+// @Summary 全量重建所有角色的 casbin API 权限
+// @Description 遍历全部角色，按当前「角色勾选菜单→菜单接口绑定」重建每个角色的接口权限，
+// 缺失的补上、多余的移除；用于修复手工 SQL 注册接口（只落 sys_api/sys_menu_api 未触发策略
+// 重算）、历史脏数据等场景的策略漂移
+// @Tags 菜单管理
+// @Success 200 {object} map[string]interface{} "roles=逐角色汇总 roleCount=角色数 policyCount=规则总数"
+// @Failure 500 {object} map[string]interface{} "服务器内部错误"
+// @Router /sysMenu/refreshPermissions [post]
+// @Security ApiKeyAuth
+func (sm *SysMenuController) RefreshPermissions(c *gin.Context) {
+	summaries, policyCount, err := sm.CasbinService.RefreshAllRolePermissions(c)
+	if err != nil {
+		sm.FailAndAbort(c, "刷新用户权限失败", err)
+	}
+	sm.Success(c, gin.H{
+		"roles":       summaries,
+		"roleCount":   len(summaries),
+		"policyCount": policyCount,
+	})
 }
 
 // Export 导出菜单数据

@@ -198,6 +198,13 @@ func (s *ScopedPermissionService) AddPoliciesForRole(c context.Context, roleID u
 	return addPoliciesForRole(s.ops, c, roleID, sysapilist, tenantID...)
 }
 
+// RebuildRolePoliciesInTx 在 RunWithCasbin 事务闭包内按「角色勾选菜单→菜单接口绑定」全量重建
+// 单个角色的 casbin p 规则（供菜单删除等业务链路在删除数据后回收策略；tx 为同一事务的库句柄，
+// 保证角色菜单读取看到的是本事务删除后的状态）。返回该角色重建后的接口数。
+func (s *ScopedPermissionService) RebuildRolePoliciesInTx(tx *gorm.DB, c context.Context, roleID uint) (int, error) {
+	return rebuildRolePoliciesInTx(c, tx, s.ops, roleID)
+}
+
 // AddRoleInheritance 添加角色继承关系
 func (s *ScopedPermissionService) AddRoleInheritance(c context.Context, roleID uint, parentRoleID uint, tenantID ...uint) error {
 	return addRoleInheritance(s.ops, c, roleID, parentRoleID, tenantID...)
@@ -292,6 +299,103 @@ func buildRoleTenantMap(roles models.SysRoleList) map[uint]uint {
 	return m
 }
 
+// rebuildRolePoliciesInTx 在 RunWithCasbin 事务内按「角色勾选菜单→菜单接口绑定」全量重建单个角色的
+// casbin p 规则(先删该角色全部旧规则再按期望集写入——终态等价"缺失的补上、多余的移除"，事务内原子、
+// 提交后 ReloadPolicy 才对外可见)；casbin 域一律以角色自身记录的 TenantID 为准。
+// 角色不存在(可能已删除)时告警跳过；角色无任何菜单时清空其全部 p 规则。
+// 返回该角色重建后的接口数。UpdateRoleApiPermissionsByMenuID/ByApiID/RefreshAllRolePermissions
+// 与菜单删除回收共用本助手，保证期望集口径唯一。
+func rebuildRolePoliciesInTx(c context.Context, tx *gorm.DB, ops app.CasbinInterf, roleID uint) (int, error) {
+	var role models.SysRole
+	if err := tx.Where("id = ?", roleID).First(&role).Error; err != nil {
+		return 0, err
+	}
+	if role.IsEmpty() {
+		// 角色不存在（可能已删除），跳过其权限重写
+		app.ZapLog.Warn("角色不存在，跳过其API权限重写", zap.Uint("roleId", roleID))
+		return 0, nil
+	}
+
+	// 查找该角色关联的所有菜单（事务内读）
+	var roleMenusForRole models.SysRoleMenuList
+	if err := tx.Where("role_id = ?", roleID).Find(&roleMenusForRole).Error; err != nil {
+		return 0, err
+	}
+
+	// 如果角色没有关联任何菜单，则清除该角色的所有API权限
+	if roleMenusForRole.IsEmpty() {
+		if err := deleteRoleApis(ops, c, roleID, role.TenantID); err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+
+	// 提取菜单ID列表
+	menuIDs := make([]uint, len(roleMenusForRole))
+	for i, rm := range roleMenusForRole {
+		menuIDs[i] = rm.MenuID
+	}
+
+	// 查找这些菜单关联的所有API（事务内读）
+	var menus models.SysMenuList
+	if err := tx.Preload("Apis").Where("id IN ?", menuIDs).Find(&menus).Error; err != nil {
+		return 0, err
+	}
+
+	// 收集所有API（去重）
+	var allApis models.SysApiList
+	for _, menu := range menus {
+		allApis = append(allApis, menu.Apis...)
+	}
+	allApis = allApis.Unique()
+
+	// 为角色分配所有关联菜单的API权限（域以角色自身租户为准）
+	if err := addPoliciesForRole(ops, c, roleID, allApis, role.TenantID); err != nil {
+		return 0, err
+	}
+	return len(allApis), nil
+}
+
+// RolePermissionSummary 刷新用户权限的单角色汇总
+type RolePermissionSummary struct {
+	RoleID   uint   `json:"roleId"`
+	RoleName string `json:"roleName"`
+	ApiCount int    `json:"apiCount"` // 该角色重建后的接口权限数
+}
+
+// RefreshAllRolePermissions 全量重建所有角色的 casbin API 权限（菜单管理页「刷新用户权限」按钮后端）。
+// 遍历 sys_role 全部角色，按当前「角色勾选菜单→菜单接口绑定」重建每个角色的 p 规则，用于修复
+// 手工 SQL 注册接口（只落 sys_api/sys_menu_api 未触发策略重算）、历史脏数据等场景的策略漂移；
+// 与角色授权保存(SetMenuApis/AddRoleMenu)同一套期望集口径。返回逐角色汇总与规则总数。
+func (ps *PermissionService) RefreshAllRolePermissions(c context.Context) (summaries []RolePermissionSummary, policyCount int, err error) {
+	// 全部角色（含各租户；casbin 域以角色自身 TenantID 为准）
+	var allRoles models.SysRoleList
+	if err = allRoles.Find(c, func(db *gorm.DB) *gorm.DB {
+		return db.Order("id")
+	}); err != nil {
+		return
+	}
+
+	// 事务内逐角色重算API权限并重写casbin策略（任一角色失败整体回滚，提交后统一刷新enforcer）
+	err = ps.RunWithCasbin(c, func(tx *gorm.DB, ops app.CasbinInterf) error {
+		summaries = make([]RolePermissionSummary, 0, len(allRoles))
+		policyCount = 0
+		for _, role := range allRoles {
+			count, rerr := rebuildRolePoliciesInTx(c, tx, ops, role.ID)
+			if rerr != nil {
+				return rerr
+			}
+			summaries = append(summaries, RolePermissionSummary{RoleID: role.ID, RoleName: role.Name, ApiCount: count})
+			policyCount += count
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return summaries, policyCount, nil
+}
+
 // UpdateRoleApiPermissionsByMenuID 根据菜单ID调整与该菜单关联的角色的API权限
 // casbin 域一律以各角色自身记录的 TenantID 为准，整个"读角色菜单/API + 策略重写"在事务内完成
 func (ps *PermissionService) UpdateRoleApiPermissionsByMenuID(c context.Context, menuID uint) (err error) {
@@ -311,45 +415,11 @@ func (ps *PermissionService) UpdateRoleApiPermissionsByMenuID(c context.Context,
 	// 获取关联角色
 	roles := roleMenus.GetRoles()
 
-	// 2. 事务内为每个关联角色重算API权限并重写casbin策略（任一角色失败整体回滚）
+	// 2. 事务内为每个关联角色重算API权限并重写casbin策略（任一角色失败整体回滚；
+	//    逐角色重算逻辑见 rebuildRolePoliciesInTx，与刷新用户权限/菜单删除回收共用）
 	return ps.RunWithCasbin(c, func(tx *gorm.DB, ops app.CasbinInterf) error {
 		for _, role := range roles {
-			// 查找该角色关联的所有菜单（事务内读）
-			var roleMenusForRole models.SysRoleMenuList
-			if err := tx.Where("role_id = ?", role.ID).Find(&roleMenusForRole).Error; err != nil {
-				return err
-			}
-
-			// 如果角色没有关联任何菜单，则清除该角色的所有API权限
-			if roleMenusForRole.IsEmpty() {
-				if err := deleteRoleApis(ops, c, role.ID, role.TenantID); err != nil {
-					return err
-				}
-				continue
-			}
-
-			// 提取菜单ID列表
-			menuIDs := make([]uint, len(roleMenusForRole))
-			for i, rm := range roleMenusForRole {
-				menuIDs[i] = rm.MenuID
-			}
-
-			// 查找这些菜单关联的所有API（事务内读）
-			var menus models.SysMenuList
-			if err := tx.Preload("Apis").Where("id IN ?", menuIDs).Find(&menus).Error; err != nil {
-				return err
-			}
-
-			// 收集所有API（去重）
-			var allApis models.SysApiList
-			for _, menu := range menus {
-				allApis = append(allApis, menu.Apis...)
-			}
-			// 去重
-			allApis = allApis.Unique()
-
-			// 为角色分配所有关联菜单的API权限（域以角色自身租户为准）
-			if err := addPoliciesForRole(ops, c, role.ID, allApis, role.TenantID); err != nil {
+			if _, err := rebuildRolePoliciesInTx(c, tx, ops, role.ID); err != nil {
 				return err
 			}
 		}
@@ -392,63 +462,11 @@ func (ps *PermissionService) UpdateRoleApiPermissionsByApiID(c context.Context, 
 		roleIDSet[rm.RoleID] = true
 	}
 
-	// 3. 事务内为每个关联角色重算API权限并重写casbin策略（任一角色失败整体回滚）
+	// 3. 事务内为每个关联角色重算API权限并重写casbin策略（任一角色失败整体回滚；
+	//    逐角色重算逻辑见 rebuildRolePoliciesInTx，与刷新用户权限/菜单删除回收共用）
 	return ps.RunWithCasbin(c, func(tx *gorm.DB, ops app.CasbinInterf) error {
-		// 批量加载角色记录，域以角色自身租户为准
-		roleIDs := make([]uint, 0, len(roleIDSet))
 		for roleID := range roleIDSet {
-			roleIDs = append(roleIDs, roleID)
-		}
-		var roles models.SysRoleList
-		if err := tx.Where("id IN ?", roleIDs).Find(&roles).Error; err != nil {
-			return err
-		}
-		roleTenant := buildRoleTenantMap(roles)
-
-		for roleID := range roleIDSet {
-			tenantID, ok := roleTenant[roleID]
-			if !ok {
-				// 角色不存在（可能已删除），跳过其权限重写
-				app.ZapLog.Warn("角色不存在，跳过其API权限重写", zap.Uint("roleId", roleID))
-				continue
-			}
-
-			// 查找该角色关联的所有菜单（事务内读）
-			var roleMenusForRole models.SysRoleMenuList
-			if err := tx.Where("role_id = ?", roleID).Find(&roleMenusForRole).Error; err != nil {
-				return err
-			}
-
-			// 如果角色没有关联任何菜单，则清除该角色的所有API权限
-			if roleMenusForRole.IsEmpty() {
-				if err := deleteRoleApis(ops, c, roleID, tenantID); err != nil {
-					return err
-				}
-				continue
-			}
-
-			// 提取菜单ID列表
-			menuIDs := make([]uint, len(roleMenusForRole))
-			for i, rm := range roleMenusForRole {
-				menuIDs[i] = rm.MenuID
-			}
-
-			// 查找这些菜单关联的所有API（事务内读）
-			var menus models.SysMenuList
-			if err := tx.Preload("Apis").Where("id IN ?", menuIDs).Find(&menus).Error; err != nil {
-				return err
-			}
-
-			// 收集所有API（去重）
-			var allApis models.SysApiList
-			for _, menu := range menus {
-				allApis = append(allApis, menu.Apis...)
-			}
-			// 去重
-			allApis = allApis.Unique()
-
-			// 为角色分配所有关联菜单的API权限（域以角色自身租户为准）
-			if err := addPoliciesForRole(ops, c, roleID, allApis, tenantID); err != nil {
+			if _, err := rebuildRolePoliciesInTx(c, tx, ops, roleID); err != nil {
 				return err
 			}
 		}

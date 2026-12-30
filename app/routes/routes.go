@@ -103,6 +103,8 @@ func InitRoutes(engine *gin.Engine) {
 				sysMenu.GET("/apis/:id", sysMenuControllers.GetMenuApiIds)
 				// 为菜单分配API权限
 				sysMenu.POST("/setApis", sysMenuControllers.SetMenuApis)
+				// 刷新用户权限(全量重建所有角色的casbin API权限:缺失的补上、多余的移除)
+				sysMenu.POST("/refreshPermissions", sysMenuControllers.RefreshPermissions)
 				// 导出菜单数据
 				sysMenu.GET("/export", sysMenuControllers.Export)
 				// 导入菜单数据

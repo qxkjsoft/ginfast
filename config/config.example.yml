@@ -10,7 +10,20 @@ server:
     id: 1            # 超管用户ID。enabled 为 true 时该用户不检查权限（api、菜单及数据权限均放行）；enabled 设为 false 后，如需保留权限豁免请将该 id 加入 notcheckuser
     username: "admin"      # 超管登录账号
     password: "123456"     # 超管初始密码（首次创建时 bcrypt 加密入库），初始化完成后可从配置中删除
-  # 演示账号配置
+  # 演示账号功能（用于演示站点：给访客一个"只能查看、不能改数据"的体验账号）
+  # enabled=true 时有两处生效：
+  #   1. 接口写保护：DemoAccountMiddleware（app/middleware/demoaccount.go）挂载在全部受保护路由上，
+  #      对下方 userids 列表中的账号，除 GET 外的请求（POST/PUT/DELETE 等）一律返回 403
+  #      "演示账号仅允许查看操作，禁止修改数据"；命中 allowpathprefixes 白名单的路径除外。
+  #      列表外的其他账号完全不受影响。
+  #   2. 登录页演示提示：/api/config/get 会向匿名访客下发 defaultusername/defaultpassword，
+  #      前端登录页自动预填用户名，并在密码框 placeholder 提示演示密码（密码不自动填入，需自行输入）。
+  # enabled=false 时：中间件直接放行（演示账号恢复普通账号的完整读写），且不再下发演示账密。
+  # 说明：本段 enabled/userids/allowpathprefixes 为部署级配置，本文件已启用热加载（WatchConfig），
+  #       修改后即时生效、无需重启；defaultusername/defaultpassword 的运行时值存于数据库 sys_config 表
+  #       （后台「系统配置」页面修改），下方两行仅为首次初始化的默认值，改这里不影响已初始化的系统。
+  # 安全警告：若演示账号同时配置在 server.notcheckuser 中，演示密码可被匿名获取并绕过全部权限校验，
+  #           生产环境务必保持 notcheckuser 为空。
   demoaccount:
     enabled: false    # 是否启用演示账号功能
     # 演示账号的用户ID列表，可以设置多个账号

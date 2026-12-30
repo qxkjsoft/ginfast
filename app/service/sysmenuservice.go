@@ -594,8 +594,27 @@ func (s *SysMenuService) BatchDelete(c *gin.Context, menuIDs []uint) error {
 		return fmt.Errorf("存在角色关联这些菜单，无法删除")
 	}
 
-	// 使用事务处理批量删除
-	err = app.DB().WithContext(c).Transaction(func(tx *gorm.DB) error {
+	// 收集与这些菜单关联的角色ID（正常路径上方已拒绝有角色关联的删除，此处为脏数据兜底：
+	// 删除后重算这些角色的 casbin 权限，回收指向已删菜单/接口的策略）
+	var roleMenus models.SysRoleMenuList
+	if err := roleMenus.Find(c, func(db *gorm.DB) *gorm.DB {
+		return db.Where("menu_id IN ?", allMenuIDs)
+	}); err != nil {
+		return fmt.Errorf("查询菜单角色关联失败: %w", err)
+	}
+	affectedRoleIDs := make([]uint, 0, len(roleMenus))
+	seen := make(map[uint]bool, len(roleMenus))
+	for _, rm := range roleMenus {
+		if !seen[rm.RoleID] {
+			seen[rm.RoleID] = true
+			affectedRoleIDs = append(affectedRoleIDs, rm.RoleID)
+		}
+	}
+
+	// 删除与 casbin 策略重算同事务（任一步失败整体回滚；角色权限重算读取的是
+	// 本事务删除后的关联状态，已删菜单的接口自然从期望集剔除）
+	casbinService := NewPermissionService()
+	err = casbinService.RunWithCasbin(c, func(tx *gorm.DB, ops app.CasbinInterf) error {
 		// 1. 删除菜单与角色的关联（虽然检查时已经无关联，但保险起见）
 		if err := tx.Where("menu_id IN ?", allMenuIDs).Delete(&models.SysRoleMenu{}).Error; err != nil {
 			return fmt.Errorf("删除菜单角色关联失败: %w", err)
@@ -651,6 +670,15 @@ func (s *SysMenuService) BatchDelete(c *gin.Context, menuIDs []uint) error {
 		// 6. 硬删除菜单
 		if err := tx.Unscoped().Where("id IN ?", allMenuIDs).Delete(&models.SysMenu{}).Error; err != nil {
 			return fmt.Errorf("删除菜单失败: %w", err)
+		}
+
+		// 7. 逐角色重建 casbin 策略（受影响角色为空时无额外动作，行为与原先一致；
+		//    已删菜单的接口经本事务删除后的关联状态自然从期望集剔除）
+		scoped := casbinService.Use(ops)
+		for _, roleID := range affectedRoleIDs {
+			if _, err := scoped.RebuildRolePoliciesInTx(tx, c, roleID); err != nil {
+				return fmt.Errorf("重算角色API权限失败: %w", err)
+			}
 		}
 
 		return nil
