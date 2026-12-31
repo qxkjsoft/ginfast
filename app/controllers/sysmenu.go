@@ -780,24 +780,26 @@ func (sm *SysMenuController) SetMenuApis(c *gin.Context) {
 }
 
 // RefreshPermissions 刷新用户权限（菜单管理页「刷新用户权限」按钮）
-// @Summary 全量重建所有角色的 casbin API 权限
-// @Description 遍历全部角色，按当前「角色勾选菜单→菜单接口绑定」重建每个角色的接口权限，
-// 缺失的补上、多余的移除；用于修复手工 SQL 注册接口（只落 sys_api/sys_menu_api 未触发策略
-// 重算）、历史脏数据等场景的策略漂移
+// @Summary 全量重建 casbin 权限（角色接口权限+用户角色绑定）
+// @Description 同一事务内两步：遍历全部角色，按当前「角色勾选菜单→菜单接口绑定」重建每个角色的
+// 接口权限，缺失的补上、多余的移除；再按 sys_user_role 全量同步用户-角色绑定（只碰用户侧 g 规则，
+// 角色继承不动），修复手工 SQL 建号/授权未写 casbin 的绑定漂移
 // @Tags 菜单管理
-// @Success 200 {object} map[string]interface{} "roles=逐角色汇总 roleCount=角色数 policyCount=规则总数"
+// @Success 200 {object} map[string]interface{} "roles=逐角色汇总 roleCount=角色数 policyCount=接口权限规则总数 bindingAdded=补建用户角色绑定数 bindingRemoved=清理失效绑定数"
 // @Failure 500 {object} map[string]interface{} "服务器内部错误"
 // @Router /sysMenu/refreshPermissions [post]
 // @Security ApiKeyAuth
 func (sm *SysMenuController) RefreshPermissions(c *gin.Context) {
-	summaries, policyCount, err := sm.CasbinService.RefreshAllRolePermissions(c)
+	result, err := sm.CasbinService.RefreshAllRolePermissions(c)
 	if err != nil {
 		sm.FailAndAbort(c, "刷新用户权限失败", err)
 	}
 	sm.Success(c, gin.H{
-		"roles":       summaries,
-		"roleCount":   len(summaries),
-		"policyCount": policyCount,
+		"roles":          result.Roles,
+		"roleCount":      len(result.Roles),
+		"policyCount":    result.PolicyCount,
+		"bindingAdded":   result.BindingAdded,
+		"bindingRemoved": result.BindingRemoved,
 	})
 }
 

@@ -247,3 +247,100 @@ func TestBuildRoleTenantMap(t *testing.T) {
 	assert.NotNil(t, empty)
 	assert.Len(t, empty, 0)
 }
+
+// key 快捷构造用户-角色绑定键
+func bindingKey(userID, roleID uint, domain string) userBindingKey {
+	return userBindingKey{userID: userID, roleID: roleID, domain: domain}
+}
+
+func TestDiffUserGroupingRules(t *testing.T) {
+	t.Run("补缺失即手工建号漏g规则场景", func(t *testing.T) {
+		expected := map[userBindingKey]struct{}{
+			bindingKey(1, 3, "*"): {},
+			bindingKey(4, 4, "*"): {}, // sys_user_role 有而 casbin 无
+		}
+		actual := []userBindingKey{bindingKey(1, 3, "*")}
+		toAdd, toRemove := diffUserGroupingRules(expected, actual)
+		assert.Equal(t, []userBindingKey{bindingKey(4, 4, "*")}, toAdd)
+		assert.Empty(t, toRemove)
+	})
+
+	t.Run("清多余即绑定被绕过直删场景", func(t *testing.T) {
+		expected := map[userBindingKey]struct{}{
+			bindingKey(1, 3, "*"): {},
+		}
+		actual := []userBindingKey{
+			bindingKey(1, 3, "*"),
+			bindingKey(2, 9, "*"), // sys_user_role 已无此绑定
+		}
+		toAdd, toRemove := diffUserGroupingRules(expected, actual)
+		assert.Empty(t, toAdd)
+		assert.Equal(t, []userBindingKey{bindingKey(2, 9, "*")}, toRemove)
+	})
+
+	t.Run("同对绑定的域迁移按两条处理", func(t *testing.T) {
+		expected := map[userBindingKey]struct{}{
+			bindingKey(9, 7, "domain_5"): {},
+		}
+		actual := []userBindingKey{bindingKey(9, 7, "*")}
+		toAdd, toRemove := diffUserGroupingRules(expected, actual)
+		assert.Equal(t, []userBindingKey{bindingKey(9, 7, "domain_5")}, toAdd)
+		assert.Equal(t, []userBindingKey{bindingKey(9, 7, "*")}, toRemove)
+	})
+
+	t.Run("双方一致零增删", func(t *testing.T) {
+		expected := map[userBindingKey]struct{}{
+			bindingKey(1, 3, "*"):        {},
+			bindingKey(9, 7, "domain_5"): {},
+		}
+		actual := []userBindingKey{bindingKey(9, 7, "domain_5"), bindingKey(1, 3, "*")}
+		toAdd, toRemove := diffUserGroupingRules(expected, actual)
+		assert.Empty(t, toAdd)
+		assert.Empty(t, toRemove)
+	})
+}
+
+func TestParseUserBindingRule(t *testing.T) {
+	t.Run("标准用户角色行", func(t *testing.T) {
+		binding, ok := parseUserBindingRule([]string{"user_4", "role_4", "*"})
+		assert.True(t, ok)
+		assert.Equal(t, bindingKey(4, 4, "*"), binding)
+	})
+
+	t.Run("角色继承行拒绝", func(t *testing.T) {
+		_, ok := parseUserBindingRule([]string{"role_3", "role_9", "*"})
+		assert.False(t, ok)
+	})
+
+	t.Run("缺域列拒绝", func(t *testing.T) {
+		_, ok := parseUserBindingRule([]string{"user_1", "role_3"})
+		assert.False(t, ok)
+	})
+
+	t.Run("非数字ID拒绝", func(t *testing.T) {
+		_, ok := parseUserBindingRule([]string{"user_x", "role_3", "*"})
+		assert.False(t, ok)
+	})
+}
+
+func TestBindingDomain(t *testing.T) {
+	ops := &stubCasbinOps{}
+	assert.Equal(t, "domain_5", bindingDomain(ops, 5))
+	assert.Equal(t, "*", bindingDomain(ops, 0))
+}
+
+func TestDomainArgs(t *testing.T) {
+	assert.Nil(t, domainArgs("*"))
+	assert.Equal(t, []string{"domain_5"}, domainArgs("domain_5"))
+}
+
+func TestGroupUserBindings(t *testing.T) {
+	groups := groupUserBindings([]userBindingKey{
+		bindingKey(4, 4, "*"),
+		bindingKey(4, 3, "*"),
+		bindingKey(9, 7, "domain_5"),
+	})
+	assert.Len(t, groups, 2)
+	assert.ElementsMatch(t, []uint{4, 3}, groups[userBindingKey{userID: 4, domain: "*"}])
+	assert.ElementsMatch(t, []uint{7}, groups[userBindingKey{userID: 9, domain: "domain_5"}])
+}
